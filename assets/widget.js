@@ -151,7 +151,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz | gumquiz
     step: 0,
     booking: {},
     ah: {},
@@ -161,6 +161,7 @@
     emergencyquiz: {},
     sensitivityquiz: {},
     implantquiz: {},
+    gumquiz: {},
     lastTopic: null
   };
 
@@ -352,7 +353,8 @@
       { label: '&#128106; 60-sec family quiz', value: 'family quiz' },
       { label: '&#128680; 60-sec emergency quiz', value: 'emergency quiz' },
       { label: '&#10052; 60-sec sensitivity quiz', value: 'sensitivity quiz' },
-      { label: '&#129463; 60-sec implant quiz', value: 'implant quiz' }
+      { label: '&#129463; 60-sec implant quiz', value: 'implant quiz' },
+      { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' }
     ];
   }
 
@@ -966,6 +968,78 @@
     ]);
   }
 
+  /* ---------- 60-sec gum quiz (fleet seventh-quiz port, 2026-12-01) ----------
+     HONESTY (hard rule): Nora NEVER invents prices, outcomes, before/afters,
+     guarantees, availability, or slots held — the quiz promises a personalized
+     gum plan built around the visitor's answers, plus what to expect at
+     the consultation, and an exact written quote AT THE VISIT, never
+     fabricated specifics. */
+  var GUM_SYMPTOMS = ['Bleeding when I brush', 'Swollen or sore gums', 'Gums pulling back', 'Bad breath / taste'];
+  var GUM_DURATIONS = ['Just started', 'A few weeks', 'A few months', 'Over a year'];
+
+  function startGumQuiz() {
+    S.mode = 'gumquiz'; S.step = 0; S.gumquiz = {};
+    return say('<b>&#128166; The 60-second gum quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>gum profile</b> &mdash; then I&rsquo;ll put together a <b>personalized gum plan</b> built around what&rsquo;s bothering your gums, plus what to expect at your consultation. No spam, no guesswork.<br><br>' +
+      '<b>First: what&rsquo;s bothering your gums?</b>',
+      GUM_SYMPTOMS.map(function (c) { return { label: c }; }));
+  }
+
+  function gumQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.gumquiz.symptom = canonChoice(t, GUM_SYMPTOMS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.gumquiz.symptom) + '</b>. &#128166;<br><br><b>How long</b> has it been like this?',
+        GUM_DURATIONS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.gumquiz.duration = canonChoice(t, GUM_DURATIONS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.gumquiz.duration) + '</b> it is. &#128166;<br><br><b>What&rsquo;s your name</b> for the gum profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the gum profile?');
+      }
+      S.gumquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your gum plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.gumquiz.phone = t;
+      return finishGumQuiz();
+    }
+  }
+
+  function finishGumQuiz() {
+    var q = S.gumquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Gum quiz — qualified lead',
+      details: 'Gums ' + q.symptom + ' · Duration ' + q.duration,
+      source: 'gum quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.gumquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#128166;<br><br>Here&rsquo;s your gum profile:' },
+      {
+        dash: [
+          ['Gums', q.symptom],
+          ['Duration', q.duration]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized gum plan</b> and send it to your number &mdash; including what to expect at your consultation, so you know the options before you decide anything. ' +
+          'At your visit the team gives you an <b>exact written quote</b> before anything starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every gum enquiry becomes a real plan</b>, not a patient lost to the practice down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -977,6 +1051,7 @@
     if (S.mode === 'familyquiz') return familyQuizStep(text);
     if (S.mode === 'emergencyquiz') return emergencyQuizStep(text);
     if (S.mode === 'sensitivityquiz') return sensitivityQuizStep(text);
+    if (S.mode === 'gumquiz') return gumQuizStep(text);
     if (S.mode === 'implantquiz') return implantQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
@@ -1026,7 +1101,28 @@
        ('review'/'rate'/'stars'/'feedback') — none matches 'sensitivity quiz'.
        Bare 'sensitivity' alone does NOT start the quiz — it falls through to
        the graceful fallback (same class as bare 'prep'). */
-    /* 60-sec implant quiz: trigger FIRST among quiz triggers, before the
+    /* 60-sec gum quiz: trigger FIRST among quiz triggers, before the
+       implant/sensitivity/emergency/family/prep/smile quiz triggers — the chip
+       value 'gum quiz' contains 'quiz', so the smile quiz's word-start 'quiz'
+       match would otherwise hijack it into the smile quiz (the real-estate
+       'buy'/'buyer' bug class, 2026-10-20). ROUTER AUDIT 2026-12-01 (topic
+       choice): candidates were 'gum quiz', 'denture quiz', 'night-guard quiz',
+       'senior quiz', 'sports quiz', 'whitening quiz', 'braces quiz'. 'gum quiz'
+       is the CLEANEST: no earlier router branch matches it (booking,
+       after-hours and review keywords share nothing with 'gum'/'quiz'); the
+       word 'gum' appears in NO router branch anywhere, so bare 'gum' still
+       falls through to the graceful fallback, never the quiz; it is not a
+       smile-quiz Q1 chip ('Whitening' is — so 'whitening quiz' would blur
+       into the smile quiz), not a booking reason ('Braces / Invisalign' is —
+       so 'braces quiz' would blur too), not a family/kids branch keyword;
+       'denture quiz' is likewise clean but blurs into the implant quiz's
+       'Loose denture / bridge' Q1 chip; 'night-guard quiz' is clean ('guardian'
+       insurance keyword needs the full word 'guardian', 'guard' alone never
+       matches) but a narrower topic; 'senior quiz'/'sports quiz' are clean
+       but lower-intent than gum health. Bare 'gum' alone does NOT start the
+       quiz — it falls through to the graceful fallback below. */
+    if (has(t, 'gum quiz')) return startGumQuiz();
+    /* 60-sec implant quiz: trigger before the
        sensitivity/emergency/family/prep/smile quiz triggers — the chip value
        'implant quiz' contains 'quiz', so the smile quiz's word-start 'quiz'
        match would otherwise hijack it into the smile quiz (the real-estate
