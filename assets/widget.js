@@ -151,7 +151,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz | gumquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz | gumquiz | nightguardquiz
     step: 0,
     booking: {},
     ah: {},
@@ -162,6 +162,7 @@
     sensitivityquiz: {},
     implantquiz: {},
     gumquiz: {},
+    nightguardquiz: {},
     lastTopic: null
   };
 
@@ -354,7 +355,8 @@
       { label: '&#128680; 60-sec emergency quiz', value: 'emergency quiz' },
       { label: '&#10052; 60-sec sensitivity quiz', value: 'sensitivity quiz' },
       { label: '&#129463; 60-sec implant quiz', value: 'implant quiz' },
-      { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' }
+      { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' },
+      { label: '&#128164; 60-sec night-guard quiz', value: 'night-guard quiz' }
     ];
   }
 
@@ -1040,6 +1042,78 @@
     ]);
   }
 
+  /* ---------- 60-sec night-guard quiz (fleet eighth-quiz port, 2026-12-07) ----------
+     HONESTY (hard rule): Nora NEVER invents prices, outcomes, before/afters,
+     guarantees, availability, or slots held — the quiz promises a personalized
+     night-guard plan built around the visitor's answers, plus what to expect at
+     the consultation, and an exact written quote AT THE VISIT, never
+     fabricated specifics. */
+  var NIGHTGUARD_SYMPTOMS = ['Grinding my teeth', 'Jaw pain in the morning', 'Worn / chipped teeth', 'Partner hears me grind'];
+  var NIGHTGUARD_DURATIONS = ['Just started', 'A few weeks', 'A few months', 'Over a year'];
+
+  function startNightGuardQuiz() {
+    S.mode = 'nightguardquiz'; S.step = 0; S.nightguardquiz = {};
+    return say('<b>&#128164; The 60-second night-guard quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>night-guard profile</b> &mdash; then I&rsquo;ll put together a <b>personalized night-guard plan</b> built around what&rsquo;s waking you up at night, plus what to expect at your consultation. No spam, no guesswork.<br><br>' +
+      '<b>First: what&rsquo;s waking you up at night?</b>',
+      NIGHTGUARD_SYMPTOMS.map(function (c) { return { label: c }; }));
+  }
+
+  function nightGuardQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.nightguardquiz.symptom = canonChoice(t, NIGHTGUARD_SYMPTOMS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.nightguardquiz.symptom) + '</b>. &#128164;<br><br><b>How long</b> has it been like this?',
+        NIGHTGUARD_DURATIONS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.nightguardquiz.duration = canonChoice(t, NIGHTGUARD_DURATIONS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.nightguardquiz.duration) + '</b> it is. &#128164;<br><br><b>What&rsquo;s your name</b> for the night-guard profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the night-guard profile?');
+      }
+      S.nightguardquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your night-guard plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.nightguardquiz.phone = t;
+      return finishNightGuardQuiz();
+    }
+  }
+
+  function finishNightGuardQuiz() {
+    var q = S.nightguardquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Night-guard quiz — qualified lead',
+      details: 'Night guard ' + q.symptom + ' · Duration ' + q.duration,
+      source: 'night-guard quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.nightguardquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#128164;<br><br>Here&rsquo;s your night-guard profile:' },
+      {
+        dash: [
+          ['Night guard', q.symptom],
+          ['Duration', q.duration]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized night-guard plan</b> and send it to your number &mdash; including what to expect at your consultation, so you know the options before you decide anything. ' +
+          'At your visit the team gives you an <b>exact written quote</b> before anything starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every grinding enquiry becomes a real plan</b>, not a patient lost to the practice down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1052,6 +1126,7 @@
     if (S.mode === 'emergencyquiz') return emergencyQuizStep(text);
     if (S.mode === 'sensitivityquiz') return sensitivityQuizStep(text);
     if (S.mode === 'gumquiz') return gumQuizStep(text);
+    if (S.mode === 'nightguardquiz') return nightGuardQuizStep(text);
     if (S.mode === 'implantquiz') return implantQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
@@ -1121,6 +1196,35 @@
        matches) but a narrower topic; 'senior quiz'/'sports quiz' are clean
        but lower-intent than gum health. Bare 'gum' alone does NOT start the
        quiz — it falls through to the graceful fallback below. */
+    /* 60-sec night-guard quiz: trigger FIRST among quiz triggers, before the
+       gum/implant/sensitivity/emergency/family/prep/smile quiz triggers — the
+       chip value 'night-guard quiz' contains 'quiz', so the smile quiz's
+       word-start 'quiz' match would otherwise hijack it into the smile quiz
+       (the real-estate 'buy'/'buyer' bug class, 2026-10-20). ROUTER AUDIT
+       2026-12-07 (topic choice, fresh static audit of every router branch):
+       candidates were 'night-guard quiz', 'denture quiz', 'senior quiz',
+       'sports quiz', 'whitening quiz', 'braces quiz'. 'night-guard quiz' is
+       the CLEANEST HIGH-INTENT pick: no earlier router branch matches it —
+       booking ('book'/'appoint'/'schedul'/'visit for'/'slot'), after-hours
+       ('after hour'/'closed'/'late night'/'midnight'/'11:42') and review
+       ('review'/'rate'/'stars'/'feedback') share nothing with
+       'night'/'guard'/'quiz' ('late night' needs the literal phrase 'late
+       night'; 'midnight' needs the literal word 'midnight'; neither appears
+       in 'night-guard quiz'); the insurance 'guardian' keyword needs the full
+       word 'guardian', so 'guard' alone never matches it; the word 'night'
+       appears in NO router branch anywhere, so bare 'night-guard', bare
+       'night' and bare 'guard' all still fall through to the graceful
+       fallback, never the quiz; it is not a smile-quiz Q1 chip ('Whitening'
+       is — so 'whitening quiz' would blur into the smile quiz), not a
+       booking reason ('Braces / Invisalign' is — so 'braces quiz' would blur
+       too), not a family/kids branch keyword; 'denture quiz' is likewise
+       clean but blurs into the implant quiz's 'Loose denture / bridge' Q1
+       chip; 'senior quiz'/'sports quiz' are clean but lower-intent than a
+       custom night guard (high-value appliance, clear consultation path).
+       Alias 'night guard quiz' (space, no hyphen) rides the same trigger for
+       free-text users. Bare 'night-guard' alone does NOT start the quiz — it
+       falls through to the graceful fallback below. */
+    if (has(t, 'night-guard quiz', 'night guard quiz')) return startNightGuardQuiz();
     if (has(t, 'gum quiz')) return startGumQuiz();
     /* 60-sec implant quiz: trigger before the
        sensitivity/emergency/family/prep/smile quiz triggers — the chip value
