@@ -151,7 +151,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz | gumquiz | nightguardquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | familyquiz | emergencyquiz | sensitivityquiz | implantquiz | gumquiz | nightguardquiz | veneerquiz
     step: 0,
     booking: {},
     ah: {},
@@ -163,6 +163,7 @@
     implantquiz: {},
     gumquiz: {},
     nightguardquiz: {},
+    veneerquiz: {},
     lastTopic: null
   };
 
@@ -356,7 +357,8 @@
       { label: '&#10052; 60-sec sensitivity quiz', value: 'sensitivity quiz' },
       { label: '&#129463; 60-sec implant quiz', value: 'implant quiz' },
       { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' },
-      { label: '&#128164; 60-sec night-guard quiz', value: 'night-guard quiz' }
+      { label: '&#128164; 60-sec night-guard quiz', value: 'night-guard quiz' },
+      { label: '&#128142; 60-sec veneer quiz', value: 'veneer quiz' }
     ];
   }
 
@@ -1114,6 +1116,78 @@
     ]);
   }
 
+  /* ---------- 60-sec veneer quiz (fleet ninth-quiz port, 2026-12-12) ----------
+     HONESTY (hard rule): Nora NEVER invents prices, outcomes, before/afters,
+     guarantees, availability, or slots held — the quiz promises a personalized
+     veneer plan built around the visitor's answers, plus what to expect at
+     the consultation, and an exact written quote AT THE VISIT, never
+     fabricated specifics. */
+  var VENEER_GOALS = ['Chipped / uneven teeth', 'Gaps between teeth', 'Shape / size I dislike', 'Full smile makeover'];
+  var VENEER_DURATIONS = ['Just started thinking', 'A few weeks', 'A few months', 'Over a year'];
+
+  function startVeneerQuiz() {
+    S.mode = 'veneerquiz'; S.step = 0; S.veneerquiz = {};
+    return say('<b>&#128142; The 60-second veneer quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>veneer profile</b> &mdash; then I&rsquo;ll put together a <b>personalized veneer plan</b> built around the smile you want, plus what to expect at your consultation. No spam, no guesswork.<br><br>' +
+      '<b>First: what would you most like to change about your smile?</b>',
+      VENEER_GOALS.map(function (c) { return { label: c }; }));
+  }
+
+  function veneerQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.veneerquiz.goal = canonChoice(t, VENEER_GOALS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.veneerquiz.goal) + '</b>. &#128142;<br><br><b>How long</b> have you been thinking about it?',
+        VENEER_DURATIONS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.veneerquiz.duration = canonChoice(t, VENEER_DURATIONS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.veneerquiz.duration) + '</b> it is. &#128142;<br><br><b>What&rsquo;s your name</b> for the veneer profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the veneer profile?');
+      }
+      S.veneerquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your veneer plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.veneerquiz.phone = t;
+      return finishVeneerQuiz();
+    }
+  }
+
+  function finishVeneerQuiz() {
+    var q = S.veneerquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Veneer quiz — qualified lead',
+      details: 'Veneers ' + q.goal + ' · Thinking ' + q.duration,
+      source: 'veneer quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.veneerquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#128142;<br><br>Here&rsquo;s your veneer profile:' },
+      {
+        dash: [
+          ['Veneers', q.goal],
+          ['Thinking', q.duration]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized veneer plan</b> and send it to your number &mdash; including what to expect at your consultation, so you know the options before you decide anything. ' +
+          'At your visit the team gives you an <b>exact written quote</b> before anything starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every veneer enquiry becomes a real plan</b>, not a patient lost to the practice down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1127,6 +1201,7 @@
     if (S.mode === 'sensitivityquiz') return sensitivityQuizStep(text);
     if (S.mode === 'gumquiz') return gumQuizStep(text);
     if (S.mode === 'nightguardquiz') return nightGuardQuizStep(text);
+    if (S.mode === 'veneerquiz') return veneerQuizStep(text);
     if (S.mode === 'implantquiz') return implantQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
@@ -1224,6 +1299,31 @@
        Alias 'night guard quiz' (space, no hyphen) rides the same trigger for
        free-text users. Bare 'night-guard' alone does NOT start the quiz — it
        falls through to the graceful fallback below. */
+    /* 60-sec veneer quiz: trigger FIRST among quiz triggers, before the
+       night-guard/gum/implant/sensitivity/emergency/family/prep/smile quiz
+       triggers — the chip value 'veneer quiz' contains 'quiz', so the smile
+       quiz's word-start 'quiz' match would otherwise hijack it into the smile
+       quiz (the real-estate 'buy'/'buyer' bug class, 2026-10-20). ROUTER AUDIT
+       2026-12-12 (topic choice, fresh static audit of every router branch):
+       candidates were 'veneer quiz', 'crown quiz', 'root-canal quiz' /
+       'root canal quiz', 'sports quiz', 'senior quiz'. 'veneer quiz' is the
+       CLEANEST HIGH-INTENT pick: the word 'veneer' appears NOWHERE else in
+       widget.js or index.html (grep-verified, zero hits) — no router branch,
+       no Q1 chip of any of the 8 existing quizzes, no booking reason; the
+       only earlier router branches are booking ('book'/'appoint'/'schedul'/
+       'visit for'/'slot'), after-hours ('after hour'/'closed'/'late night'/
+       'midnight'/'11:42') and review ('review'/'rate'/'stars'/'feedback') —
+       none matches 'veneer quiz'; bare 'veneer'/'veneers' fall through to the
+       graceful fallback, never the quiz. 'crown quiz' is structurally clean
+       ('crown' info branch sits AFTER the quiz triggers, bare 'crown' still
+       reaches restorative info) but blurs into the smile quiz's 'Filling /
+       Cavity' chip, the implant quiz's 'Loose denture / bridge' chip and the
+       index.html 'Dental Crowns' menu card; 'root canal quiz' likewise works
+       structurally but blurs into the emergency quiz's pain triage and the
+       smile quiz's 'Toothache / urgent' chip; 'senior quiz'/'sports quiz' are
+       clean but lower-intent than veneers (high-ticket cosmetic, clear
+       consultation path). Alias 'veneers quiz' rides the same trigger. */
+    if (has(t, 'veneer quiz', 'veneers quiz')) return startVeneerQuiz();
     if (has(t, 'night-guard quiz', 'night guard quiz')) return startNightGuardQuiz();
     if (has(t, 'gum quiz')) return startGumQuiz();
     /* 60-sec implant quiz: trigger before the
