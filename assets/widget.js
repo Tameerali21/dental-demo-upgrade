@@ -358,7 +358,8 @@
       { label: '&#129463; 60-sec implant quiz', value: 'implant quiz' },
       { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' },
       { label: '&#128164; 60-sec night-guard quiz', value: 'night-guard quiz' },
-      { label: '&#128142; 60-sec veneer quiz', value: 'veneer quiz' }
+      { label: '&#128142; 60-sec veneer quiz', value: 'veneer quiz' },
+      { label: '&#127807; 60-sec senior quiz', value: 'senior quiz' }
     ];
   }
 
@@ -1188,6 +1189,78 @@
     ]);
   }
 
+  /* ---------- 60-sec senior quiz (fleet tenth-quiz port, 2026-12-17) ----------
+     HONESTY (hard rule): Nora NEVER invents prices, outcomes, guarantees,
+     availability, or slots held \u2014 the quiz promises a personalized
+     senior care plan built around the visitor's answers, plus what to
+     expect at the consultation, and an exact written quote AT THE VISIT,
+     never fabricated specifics. */
+  var SENIOR_CONCERNS = ['Eating comfortably', 'Sore spots / dry mouth', 'Keeping natural teeth strong', 'Smiling with confidence'];
+  var SENIOR_DURATIONS = ['Just started thinking', 'A few weeks', 'A few months', 'Over a year'];
+
+  function startSeniorQuiz() {
+    S.mode = 'seniorquiz'; S.step = 0; S.seniorquiz = {};
+    return say('<b>&#127807; The 60-second senior quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>senior profile</b> &mdash; then I&rsquo;ll put together a <b>personalized senior care plan</b> built around what matters most to you, plus what to expect at your consultation. No spam, no guesswork.<br><br>' +
+      '<b>First: what matters most to you right now?</b>',
+      SENIOR_CONCERNS.map(function (c) { return { label: c }; }));
+  }
+
+  function seniorQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.seniorquiz.concern = canonChoice(t, SENIOR_CONCERNS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.seniorquiz.concern) + '</b>. &#127807;<br><br><b>How long</b> has this been on your mind?',
+        SENIOR_DURATIONS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.seniorquiz.duration = canonChoice(t, SENIOR_DURATIONS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.seniorquiz.duration) + '</b> it is. &#127807;<br><br><b>What&rsquo;s your name</b> for the senior profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the senior profile?');
+      }
+      S.seniorquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your senior care plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.seniorquiz.phone = t;
+      return finishSeniorQuiz();
+    }
+  }
+
+  function finishSeniorQuiz() {
+    var q = S.seniorquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Senior quiz \u2014 qualified lead',
+      details: 'Senior care ' + q.concern + ' \u00b7 Thinking ' + q.duration,
+      source: 'senior quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.seniorquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#127807;<br><br>Here&rsquo;s your senior profile:' },
+      {
+        dash: [
+          ['Senior care', q.concern],
+          ['Thinking', q.duration]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized senior care plan</b> and send it to your number &mdash; including what to expect at your consultation, so you know the options before you decide anything. ' +
+          'At your visit the team gives you an <b>exact written quote</b> before anything starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every senior enquiry becomes a real plan</b>, not a patient lost to the practice down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1202,6 +1275,7 @@
     if (S.mode === 'gumquiz') return gumQuizStep(text);
     if (S.mode === 'nightguardquiz') return nightGuardQuizStep(text);
     if (S.mode === 'veneerquiz') return veneerQuizStep(text);
+    if (S.mode === 'seniorquiz') return seniorQuizStep(text);
     if (S.mode === 'implantquiz') return implantQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
@@ -1323,6 +1397,36 @@
        smile quiz's 'Toothache / urgent' chip; 'senior quiz'/'sports quiz' are
        clean but lower-intent than veneers (high-ticket cosmetic, clear
        consultation path). Alias 'veneers quiz' rides the same trigger. */
+    /* 60-sec senior quiz: trigger FIRST among quiz triggers, before the
+       veneer/night-guard/gum/implant/sensitivity/emergency/family/prep/smile
+       quiz triggers \u2014 the chip value 'senior quiz' contains 'quiz', so the
+       smile quiz's word-start 'quiz' match would otherwise hijack it into
+       the smile quiz (the real-estate 'buy'/'buyer' bug class, 2026-10-20).
+       ROUTER AUDIT 2026-12-17 (topic choice, fresh static audit of every
+       router branch): candidates were 'senior quiz', 'sports quiz',
+       'aligner quiz', 'wisdom quiz', 'sedation quiz', 'crown quiz',
+       'denture quiz', 'bonding quiz', 'retainer quiz', 'mouthguard quiz'.
+       'senior quiz' is the CLEANEST pick: the word 'senior' appears in
+       widget.js ONLY inside prior router-audit comments (8 hits, all
+       comments \u2014 no router branch, no Q1 chip of any of the 9 existing
+       quizzes, no booking reason) and nowhere in index.html; the only
+       earlier router branches are booking ('book'/'appoint'/'schedul'/
+       'visit for'/'slot'), after-hours ('after hour'/'closed'/'late
+       night'/'midnight'/'11:42') and review ('review'/'rate'/'stars'/
+       'feedback') \u2014 none matches 'senior quiz'; bare 'senior'/'seniors'
+       fall through to the graceful fallback, never the quiz. 'aligner
+       quiz' rejected: 'aligner' is a booking-reason keyword ('Braces /
+       Invisalign') + aligner info branch + index card. 'wisdom quiz'
+       rejected: 'wisdom' sits in the restorative info branch + index
+       'Wisdom Tooth Removal' card, blurs into emergency/extraction.
+       'sedation quiz' rejected: 'sedation' is an anxiety-branch keyword +
+       index copy. 'crown quiz'/'denture quiz' rejected again (blur into
+       smile/implant chips, see 2026-12-12 audit). 'sports quiz' is clean
+       (comment-only, like senior) but narrower/lower-intent;
+       'bonding'/'retainer'/'mouthguard' are zero-hit but narrower and
+       blur into veneer/aligner/night-guard respectively. Alias 'seniors
+       quiz' rides the same trigger. */
+    if (has(t, 'senior quiz', 'seniors quiz')) return startSeniorQuiz();
     if (has(t, 'veneer quiz', 'veneers quiz')) return startVeneerQuiz();
     if (has(t, 'night-guard quiz', 'night guard quiz')) return startNightGuardQuiz();
     if (has(t, 'gum quiz')) return startGumQuiz();
