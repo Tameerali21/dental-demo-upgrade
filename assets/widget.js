@@ -164,6 +164,8 @@
     gumquiz: {},
     nightguardquiz: {},
     veneerquiz: {},
+    seniorquiz: {},
+    secondopinionquiz: {},
     lastTopic: null
   };
 
@@ -359,7 +361,8 @@
       { label: '&#128166; 60-sec gum quiz', value: 'gum quiz' },
       { label: '&#128164; 60-sec night-guard quiz', value: 'night-guard quiz' },
       { label: '&#128142; 60-sec veneer quiz', value: 'veneer quiz' },
-      { label: '&#127807; 60-sec senior quiz', value: 'senior quiz' }
+      { label: '&#127807; 60-sec senior quiz', value: 'senior quiz' },
+      { label: '&#128269; 60-sec second-opinion quiz', value: 'second-opinion quiz' }
     ];
   }
 
@@ -1261,10 +1264,84 @@
     ]);
   }
 
+
+  /* ---------- 60-sec second-opinion quiz (fleet eleventh-quiz port, 2026-12-22) ----------
+     HONESTY (hard rule): Nora NEVER invents prices, outcomes, guarantees,
+     availability, slots held, or diagnoses — and never promises a different
+     opinion or a lower quote. The quiz promises a personalized second-opinion
+     plan built around the visitor's answers, the team confirms the details
+     at the visit, and an exact written quote AT THE VISIT. */
+  var SECONDOPINION_REASONS = ['Quote felt too high', 'Plan felt rushed', 'Want another option', 'Not sure it is needed'];
+  var SECONDOPINION_TIMINGS = ['Just got the plan', 'A few weeks ago', 'A few months ago', 'Over a year ago'];
+
+  function startSecondOpinionQuiz() {
+    S.mode = 'secondopinionquiz'; S.step = 0; S.secondopinionquiz = {};
+    return say('<b>&#128269; The 60-second second-opinion quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>second-opinion profile</b> &mdash; then I&rsquo;ll put together a <b>personalized second-opinion plan</b> built around what is giving you pause, plus what to bring so the team can confirm the details at your visit. No spam, no guesswork.<br><br>' +
+      '<b>First: what is prompting the second look?</b>',
+      SECONDOPINION_REASONS.map(function (c) { return { label: c }; }));
+  }
+
+  function secondOpinionQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.secondopinionquiz.reason = canonChoice(t, SECONDOPINION_REASONS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.secondopinionquiz.reason) + '</b>. &#128269;<br><br><b>When</b> did you get the first plan?',
+        SECONDOPINION_TIMINGS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.secondopinionquiz.timing = canonChoice(t, SECONDOPINION_TIMINGS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.secondopinionquiz.timing) + '</b> it is. &#128269;<br><br><b>What&rsquo;s your name</b> for the second-opinion profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the second-opinion profile?');
+      }
+      S.secondopinionquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your second-opinion plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.secondopinionquiz.phone = t;
+      return finishSecondOpinionQuiz();
+    }
+  }
+
+  function finishSecondOpinionQuiz() {
+    var q = S.secondopinionquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Second-opinion quiz \u2014 qualified lead',
+      details: 'Second opinion ' + q.reason + ' \u00b7 First plan ' + q.timing,
+      source: 'second-opinion quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.secondopinionquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> &#128269;<br><br>Here&rsquo;s your second-opinion profile:' },
+      {
+        dash: [
+          ['Reason', q.reason],
+          ['First plan', q.timing]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together your <b>personalized second-opinion plan</b> and send it to your number &mdash; including what to bring (your existing treatment plan and any X-rays you already have, if you have them), so the team can confirm the details at your visit. ' +
+          'At your visit the team gives you an <b>exact written quote</b> before anything starts &mdash; <b>no surprise bills</b>, ever. ' +
+          'That&rsquo;s the whole point &mdash; <b>every second-opinion enquiry becomes a real plan</b>, not a patient lost to the practice down the street. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
 
+    if (S.mode === 'secondopinionquiz') return secondOpinionQuizStep(text);
     if (S.mode === 'booking') return bookingStep(text);
     if (S.mode === 'afterhours') return afterHoursStep(text);
     if (S.mode === 'quiz') return quizStep(text);
@@ -1426,6 +1503,38 @@
        'bonding'/'retainer'/'mouthguard' are zero-hit but narrower and
        blur into veneer/aligner/night-guard respectively. Alias 'seniors
        quiz' rides the same trigger. */
+    /* 60-sec second-opinion quiz: trigger FIRST among quiz triggers, before
+       the senior/veneer/night-guard/gum/implant/sensitivity/emergency/family/
+       prep/smile quiz triggers — the chip value 'second-opinion quiz'
+       contains 'quiz', so the smile quiz's word-start 'quiz' match would
+       otherwise hijack it into the smile quiz (the real-estate 'buy'/'buyer'
+       bug class, 2026-10-20). ROUTER AUDIT 2026-12-22 (topic choice, fresh
+       static audit of every router branch): candidates were
+       'second-opinion quiz', 'sports quiz', 'breath quiz', 'new-patient quiz',
+       'insurance quiz', 'whitening quiz', 'braces quiz', 'sleep quiz',
+       'aligner quiz', 'wisdom quiz', 'sedation quiz', 'crown quiz',
+       'denture quiz'. 'second-opinion quiz' is the CLEANEST pick: the words
+       'second-opinion'/'opinion' appear NOWHERE in widget.js or index.html
+       before this port (grep-verified, zero hits) — no router branch, no Q1
+       chip of any of the 10 existing quizzes, no booking reason; the only
+       earlier router branches are booking ('book'/'appoint'/'schedul'/
+       'visit for'/'slot'), after-hours ('after hour'/'closed'/'late night'/
+       'midnight'/'11:42') and review ('review'/'rate'/'stars'/'feedback')
+       — none matches 'second-opinion quiz' or 'second opinion quiz'; bare
+       'second-opinion'/'second opinion' fall through to the graceful
+       fallback, never the quiz. It invents no service: the page already
+       claims consultations, exams and an exact written quote at the visit.
+       'sports quiz' is clean (comment-only) but narrower and implies a
+       sports-mouthguard service the page never claims; 'breath quiz' blurs
+       into the gum quiz's 'Bad breath / taste' Q1 chip; 'new-patient quiz'
+       blurs into the prep quiz's 'First visit here' chip and the index
+       'New patients welcome' copy; 'insurance quiz' is an info branch +
+       greeting word; 'whitening quiz'/'braces quiz' are smile-quiz Q1 chips
+       + booking reasons; 'sleep quiz' blurs into night-guard and implies a
+       sleep service never claimed; aligner/wisdom/sedation/crown/denture
+       rejected as in the 2026-12-17 audit. Alias 'second opinion quiz'
+       (space, no hyphen) rides the same trigger. */
+    if (has(t, 'second-opinion quiz', 'second opinion quiz')) return startSecondOpinionQuiz();
     if (has(t, 'senior quiz', 'seniors quiz')) return startSeniorQuiz();
     if (has(t, 'veneer quiz', 'veneers quiz')) return startVeneerQuiz();
     if (has(t, 'night-guard quiz', 'night guard quiz')) return startNightGuardQuiz();
